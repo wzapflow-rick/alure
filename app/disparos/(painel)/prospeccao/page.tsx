@@ -4,6 +4,7 @@ import { Chips } from '@/components/ui/tab-nav'
 import { ListsPanel } from '@/components/prospect/lists-panel'
 import { ProspectResults } from '@/components/prospect/results'
 import { SearchPanel } from '@/components/prospect/search-panels'
+import { SearchProgress } from '@/components/prospect/search-progress'
 import { AutoSubmitSelect } from '@/components/prospect/select-all'
 import { FILTER_LABEL } from '@/lib/prospect/labels'
 import {
@@ -30,7 +31,7 @@ export default async function ProspectingPage({
   if (!(await prospectSchemaReady().catch(() => false))) {
     return (
       <Panel>
-        <EmptyState title="Tabelas de prospecção ainda não criadas." description="Rode o script db/014_prospeccao.sql no pgAdmin e recarregue a página." />
+        <EmptyState title="Fila de buscas ainda não criada." description="Rode o script db/022_prospect_search_queue.sql no pgAdmin e recarregue a página." />
       </Panel>
     )
   }
@@ -71,7 +72,7 @@ export default async function ProspectingPage({
         <SearchPanel configured={Boolean(serpApiKey())} />
       </div>
 
-      <Section title="Resultados" meta={view ? `${prospects.length}${prospects.length === 300 ? '+' : ''}` : undefined}>
+      <Section title="Resultados" meta={view ? `${prospects.length}` : undefined}>
         <form action="/disparos/prospeccao" className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           {filter !== 'all' ? <input type="hidden" name="f" value={filter} /> : null}
           <label htmlFor="ver" className="sr-only">
@@ -94,7 +95,7 @@ export default async function ProspectingPage({
                   <option key={s.id} value={`b${s.id}`}>
                     {s.query}
                     {s.location ? ` · ${s.location}` : ''}
-                    {s.status === 'failed' ? ' (falhou)' : s.status === 'running' ? ' (buscando)' : ` · ${s.with_whatsapp}/${s.found}`}
+                    {s.status === 'failed' ? ' (falhou)' : s.status === 'running' ? ` (${s.tasks_done}/${s.tasks_total} pesquisas)` : ` · ${s.with_whatsapp}/${s.found}`}
                   </option>
                 ))}
               </optgroup>
@@ -118,6 +119,9 @@ export default async function ProspectingPage({
             />
 
             {currentSearch?.error ? <p className="text-sm text-critical">{currentSearch.error}</p> : null}
+            {currentSearch?.status === 'running' ? (
+              <SearchProgress done={currentSearch.tasks_done} total={currentSearch.tasks_total} found={currentSearch.found} />
+            ) : null}
 
             <ProspectResults prospects={prospects} lists={lists} />
           </>

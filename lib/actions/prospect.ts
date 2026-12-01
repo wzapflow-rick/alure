@@ -1,18 +1,17 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
 import { pool } from '@/lib/db'
 import { failure, type ActionState } from '@/lib/actions/shared'
 import { dspAuthed } from '@/lib/dsp/session'
 import { checkerInstance } from '@/lib/dsp/instances'
-import { normalizePhone } from '@/lib/broadcast/text'
 import { loadProspectSettings } from '@/lib/prospect/queries'
-import { MAX_PAGES, MAX_SEARCH_CREDITS, searchGoogleMapsBatch, serpApiKey } from '@/lib/prospect/serpapi'
+import { MAX_PAGES, serpApiKey } from '@/lib/prospect/serpapi'
 import { runVerification, summarize } from '@/lib/prospect/verify'
-
-const MAX_LIST_ADD = 1000
+import { runProspectSearchTick } from '@/lib/prospect/worker'
 
 function refresh() {
   revalidatePath('/disparos', 'layout')
@@ -21,9 +20,9 @@ function refresh() {
 const idSchema = z.string().regex(/^\d+$/, 'Registro inválido.')
 
 const searchSchema = z.object({
-  query: z.string().trim().min(2, 'Diga o que buscar (ex.: loja de móveis).').max(1000),
-  location: z.string().trim().max(600),
-  pages: z.coerce.number().int().min(1).max(MAX_PAGES),
+  query: z.string().trim().min(2, 'Diga o que buscar (ex.: loja de móveis).'),
+  location: z.string().trim(),
+  pages: z.coerce.number().int().min(0).max(MAX_PAGES),
 })
 
 function splitSearchValues(value: string) {
@@ -38,84 +37,40 @@ export async function runProspectSearch(_: ActionState, fd: FormData): Promise<A
     const v = searchSchema.parse({ query: fd.get('query'), location: fd.get('location') ?? '', pages: fd.get('pages') || 1 })
     const terms = splitSearchValues(v.query)
     if (!terms.length) return { ok: false, message: 'Informe ao menos um termo de busca.' }
-    if (terms.length > 8) return { ok: false, message: 'Use no máximo 8 termos por busca.' }
-    if (terms.some((term) => term.length > 120)) return { ok: false, message: 'Cada termo pode ter no máximo 120 caracteres.' }
     const locations = splitSearchValues(v.location)
-    if (locations.length > 12) return { ok: false, message: 'Use no máximo 12 localizações por lote.' }
-    if (locations.some((location) => location.length > 120)) return { ok: false, message: 'Cada localização pode ter no máximo 120 caracteres.' }
     const queries = (locations.length ? locations : ['']).flatMap((location) =>
       terms.map((term) => (location ? `${term} em ${location}` : term)),
     )
-    if (queries.length > 12) return { ok: false, message: 'A combinação passou de 12 buscas. Reduza termos ou localizações.' }
-    const credits = queries.length * v.pages
-    if (credits > MAX_SEARCH_CREDITS) {
-      return { ok: false, message: `Esta busca consumiria até ${credits} créditos. Reduza a quantidade para no máximo ${MAX_SEARCH_CREDITS} páginas por lote.` }
-    }
-
-    const { rows } = await pool.query<{ id: string }>(
-      `INSERT INTO prospect_searches (company_id, query, location, pages, status) VALUES ($4, $1, NULLIF($2, ''), $3, 'running') RETURNING id::text`,
-      [terms.join('; '), locations.join('; ') || null, v.pages, user.companyId],
-    )
-    searchId = rows[0].id
-
-    let places
+    const shortList = (values: string[]) => values.length <= 3 ? values.join('; ') : `${values.slice(0, 3).join('; ')} (+${values.length - 3})`
+    const client = await pool.connect()
     try {
-      const result = await searchGoogleMapsBatch(queries, v.pages)
-      places = result.places
-      if (result.errors.length === queries.length) throw new Error(result.errors[0])
-      if (result.errors.length) {
-        await pool.query(`UPDATE prospect_searches SET error = $2 WHERE id = $1`, [searchId, `Falha parcial: ${result.errors.slice(0, 4).join(' | ')}`.slice(0, 300)])
-      }
-    } catch (e) {
-      const message = (e as Error).message.slice(0, 300)
-      await pool.query(`UPDATE prospect_searches SET status = 'failed', error = $2 WHERE id = $1`, [searchId, message])
-      refresh()
-      return { ok: false, message }
-    }
-
-    if (places.length) {
-      const { rows: upserted } = await pool.query<{ inserted: boolean }>(
-        `INSERT INTO prospects (company_id, place_id, search_id, name, category, address, phone_raw, phone, website, rating, reviews, wa_status)
-         SELECT $11, t.place_id, $1, t.name, NULLIF(t.category, ''), NULLIF(t.address, ''), NULLIF(t.phone_raw, ''), NULLIF(t.phone, ''),
-                NULLIF(t.website, ''), t.rating, t.reviews,
-                CASE WHEN t.phone = '' AND t.website = '' THEN 'no_phone' ELSE 'pending' END
-           FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::numeric[], $10::int[])
-                AS t(place_id, name, category, address, phone_raw, phone, website, rating, reviews)
-         ON CONFLICT (company_id, place_id) DO UPDATE SET
-           search_id = EXCLUDED.search_id, name = EXCLUDED.name, category = EXCLUDED.category, address = EXCLUDED.address,
-           phone_raw = EXCLUDED.phone_raw, website = EXCLUDED.website, rating = EXCLUDED.rating, reviews = EXCLUDED.reviews,
-           phone = EXCLUDED.phone,
-           wa_status = CASE WHEN prospects.phone IS DISTINCT FROM EXCLUDED.phone THEN EXCLUDED.wa_status ELSE prospects.wa_status END,
-           site_checked_at = CASE WHEN prospects.website IS DISTINCT FROM EXCLUDED.website THEN NULL ELSE prospects.site_checked_at END
-         RETURNING (xmax = 0) AS inserted`,
-        [
-          searchId,
-          places.map((p) => p.placeId),
-          places.map((p) => p.name),
-          places.map((p) => p.category ?? ''),
-          places.map((p) => p.address ?? ''),
-          places.map((p) => p.phone ?? ''),
-          places.map((p) => (p.phone ? normalizePhone(p.phone) ?? '' : '')),
-          places.map((p) => p.website ?? ''),
-          places.map((p) => p.rating),
-          places.map((p) => p.reviews),
-          user.companyId,
-        ],
+      await client.query('BEGIN')
+      const { rows } = await client.query<{ id: string }>(
+        `INSERT INTO prospect_searches (company_id, query, location, pages, status)
+         VALUES ($1, $2, NULLIF($3, ''), $4, 'running') RETURNING id::text`,
+        [user.companyId, shortList(terms), shortList(locations), v.pages],
       )
-      await pool.query(`UPDATE prospect_searches SET status = 'done', found = $2, created = $3 WHERE id = $1`, [
-        searchId,
-        places.length,
-        upserted.filter((r) => r.inserted).length,
-      ])
-    } else {
-      await pool.query(`UPDATE prospect_searches SET status = 'done' WHERE id = $1`, [searchId])
+      searchId = rows[0].id
+      await client.query(
+        `INSERT INTO prospect_search_tasks (company_id, search_id, query, page_limit)
+         SELECT $1, $2, query, NULLIF($4, 0)
+           FROM unnest($3::text[]) AS t(query)`,
+        [user.companyId, searchId, queries, v.pages],
+      )
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {})
+      throw error
+    } finally {
+      client.release()
     }
-
-    const settings = await loadProspectSettings(user.companyId)
-    if (places.length && settings.auto_check && (settings.wa_check_enabled || settings.site_scan_enabled)) {
-      const checker = await checkerInstance(user.companyId)
-      if (checker || !settings.wa_check_enabled) await runVerification(user.companyId, { searchId, limit: 150, instance: checker ?? undefined })
-    }
+    after(async () => {
+      try {
+        await runProspectSearchTick()
+      } catch (error) {
+        console.error('[prospeccao] worker failed', (error as Error).message)
+      }
+    })
   } catch (e) {
     return failure(e)
   }
@@ -176,8 +131,6 @@ export async function addToProspectList(_: ActionState, fd: FormData): Promise<A
     await loadProspectSettings(user.companyId)
     const ids = fd.getAll('ids').map(String).filter((id) => /^\d+$/.test(id))
     if (!ids.length) return { ok: false, message: 'Marque pelo menos um contato.' }
-    if (ids.length > MAX_LIST_ADD) return { ok: false, message: `Máximo de ${MAX_LIST_ADD} por vez.` }
-
     let listId = String(fd.get('list_id') ?? '')
     let listName: string
     if (listId) {

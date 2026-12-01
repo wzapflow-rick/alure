@@ -72,6 +72,10 @@ A Vercel Cron no plano Hobby só roda uma vez por dia. Por isso os disparos usam
 5. Salve e use **Test run**. A resposta esperada é `202 {"accepted":true}`. Se vier `401`, a chave está errada.
 6. Para conferir na hora o que o motor faria, abra a mesma URL com `&wait=1` no final. A resposta mostra `status`, `sent`, `failed` e `skipped`.
 
+### 3.2 Fila de buscas grandes da Prospecção
+
+Depois de publicar a versão com buscas em segundo plano, execute `db/022_prospect_search_queue.sql` no Query Tool do pgAdmin. O mesmo cron de Disparos processa as páginas da busca em lotes, continuando até o Google Maps não oferecer outra página. Cada página de 20 resultados consome 1 crédito da SerpAPI. A SerpAPI recomenda parar no deslocamento 100 porque resultados posteriores podem se repetir ou perder relevância; a aplicação não impõe esse teto.
+
 ## 4. Assistente de IA
 
 O prompt pedia `OPENAI_API_KEY`. O assistente usa o **Vercel AI Gateway**, que já se autentica sozinho na Vercel. Por isso não precisa de chave.

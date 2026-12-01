@@ -13,7 +13,9 @@ export type ProspectSettings = {
 export type WaStatus = 'pending' | 'yes' | 'no' | 'no_phone' | 'error'
 
 export async function prospectSchemaReady() {
-  const { rows } = await pool.query<{ ok: boolean }>(`SELECT to_regclass('public.prospect_list_items') IS NOT NULL AS ok`)
+  const { rows } = await pool.query<{ ok: boolean }>(
+    `SELECT to_regclass('public.prospect_list_items') IS NOT NULL AND to_regclass('public.prospect_search_tasks') IS NOT NULL AS ok`,
+  )
   return Boolean(rows[0]?.ok)
 }
 
@@ -61,14 +63,18 @@ export type SearchRow = {
   error: string | null
   created_at: string
   with_whatsapp: number
+  tasks_total: number
+  tasks_done: number
 }
 
-export async function listSearches(companyId: string, limit = 12) {
+export async function listSearches(companyId: string) {
   const { rows } = await pool.query<SearchRow>(
     `SELECT s.id::text, s.query, s.location, s.pages, s.found, s.created, s.status, s.error, s.created_at::text,
-            (SELECT count(*)::int FROM prospects p WHERE p.search_id = s.id AND p.wa_status = 'yes') AS with_whatsapp
-       FROM prospect_searches s WHERE s.company_id = $2 ORDER BY s.id DESC LIMIT $1`,
-    [limit, companyId],
+            (SELECT count(*)::int FROM prospects p WHERE p.search_id = s.id AND p.wa_status = 'yes') AS with_whatsapp,
+            (SELECT count(*)::int FROM prospect_search_tasks t WHERE t.search_id = s.id) AS tasks_total,
+            (SELECT count(*)::int FROM prospect_search_tasks t WHERE t.search_id = s.id AND t.status = 'done') AS tasks_done
+       FROM prospect_searches s WHERE s.company_id = $1 ORDER BY s.id DESC`,
+    [companyId],
   )
   return rows
 }
@@ -105,8 +111,7 @@ export async function listProspects(
         AND ($5::bigint IS NULL OR EXISTS (SELECT 1 FROM prospect_list_items li WHERE li.list_id = $5 AND li.prospect_id = p.id))
         AND ($2 = 'all' OR p.wa_status = $2)
         AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.category ILIKE '%' || $3 || '%' OR p.address ILIKE '%' || $3 || '%')
-      ORDER BY (p.wa_status = 'yes') DESC, p.reviews DESC NULLS LAST, p.id DESC
-      LIMIT 300`,
+      ORDER BY (p.wa_status = 'yes') DESC, p.reviews DESC NULLS LAST, p.id DESC`,
     [opts.searchId, opts.filter, opts.q.trim(), companyId, opts.listId ?? null],
   )
   return rows

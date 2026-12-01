@@ -2,7 +2,7 @@ import { Disclosure, Field, Input, Panel, Select, Textarea } from '@/components/
 import { ActionForm, SubmitButton } from '@/components/forms/action-form'
 import { runProspectSearch, saveProspectSettings, verifyProspectsNow } from '@/lib/actions/prospect'
 import type { ProspectSettings } from '@/lib/prospect/queries'
-import { MAX_PAGES, MAX_SEARCH_CREDITS } from '@/lib/prospect/serpapi'
+import { MAX_PAGES } from '@/lib/prospect/serpapi'
 import { cn } from '@/lib/utils'
 
 export function SearchPanel({ configured }: { configured: boolean }) {
@@ -13,16 +13,17 @@ export function SearchPanel({ configured }: { configured: boolean }) {
           <p className="text-sm text-attention">Falta a variável SERPAPI_API_KEY no projeto de hospedagem. As buscas vão falhar até ela existir.</p>
         ) : null}
         <div className="grid gap-3 md:grid-cols-2">
-          <Field label="O que buscar" htmlFor="query" hint="Um termo por linha ou separado por ponto e vírgula. Ex.: loja de material de construção; loja de acabamentos; loja de hidráulica.">
-            <Textarea id="query" name="query" required maxLength={1000} rows={3} placeholder="loja de material de construção; loja de acabamentos" />
+          <Field label="O que buscar" htmlFor="query" hint="Use vários termos, um por linha ou separados por ponto e vírgula. Ex.: loja de material de construção; loja de acabamentos; loja de hidráulica.">
+            <Textarea id="query" name="query" required rows={3} placeholder="loja de material de construção; loja de acabamentos" />
           </Field>
-          <Field label="Onde" htmlFor="location" hint="Informe até 12 bairros ou cidades, um por linha ou separado por ponto e vírgula. Deixe vazio para buscar sem restrição de local; o lote aceita até 12 combinações.">
-            <Textarea id="location" name="location" maxLength={600} rows={3} placeholder="Campinas, SP; Valinhos, SP; Vinhedo, SP" />
+          <Field label="Onde" htmlFor="location" hint="Use quantas cidades ou bairros precisar, um por linha ou separados por ponto e vírgula. Deixe vazio para buscar sem restrição de local.">
+            <Textarea id="location" name="location" rows={3} placeholder="Campinas, SP; Valinhos, SP; Vinhedo, SP" />
           </Field>
         </div>
         <div className="grid gap-3 sm:grid-cols-[9rem_auto] sm:items-end">
           <Field label="Quantidade" htmlFor="pages">
-            <Select id="pages" name="pages" defaultValue="2">
+            <Select id="pages" name="pages" defaultValue="0">
+              <option value="0">Tudo que o Maps retornar</option>
               {Array.from({ length: MAX_PAGES }, (_, i) => (
                 <option key={i + 1} value={i + 1}>
                   até {(i + 1) * 20}
@@ -33,7 +34,7 @@ export function SearchPanel({ configured }: { configured: boolean }) {
           <SubmitButton className="w-full md:w-auto">Buscar</SubmitButton>
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Cada página de 20 resultados por combinação consome 1 crédito da SerpAPI. Até 12 combinações e {MAX_SEARCH_CREDITS} créditos por lote; lugares repetidos são consolidados.
+          A busca percorre todas as páginas disponíveis para cada combinação. Cada página de 20 resultados consome 1 crédito da SerpAPI. O processamento continua em segundo plano; lugares repetidos são consolidados.
         </p>
       </ActionForm>
     </Panel>
