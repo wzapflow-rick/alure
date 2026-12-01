@@ -19,15 +19,19 @@ export function ListsPanel({ lists }: { lists: ListRow[] }) {
                   <Badge>{l.tag}</Badge>
                 </span>
                 <span className="text-xs text-muted-foreground tabular">
-                  {l.total} contatos · {l.exportable} prontos para envio
-                  {l.exported_at ? ` · ${l.exported_count} enviados em ${formatDateTime(l.exported_at)}` : ''}
+                  {l.total} contatos · {l.exportable} com número elegível
+                  {l.exported_at ? ` · ${l.exported_count} adicionados aos contatos em ${formatDateTime(l.exported_at)}` : ''}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <ActionForm action={exportProspectList} className="gap-2">
                   <input type="hidden" name="id" value={l.id} />
+                  <label className="flex max-w-sm items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+                    <input type="checkbox" name="consent" required className="mt-0.5 shrink-0 accent-primary" />
+                    <span>Confirmo que as pessoas desta lista autorizaram receber mensagens da ALURE pelo WhatsApp.</span>
+                  </label>
                   <SubmitButton size="sm" variant={l.exported_at ? 'secondary' : 'primary'} disabled={!l.exportable}>
-                    {l.exported_at ? 'Reenviar' : 'Enviar para Disparos'}
+                    {l.exported_at ? 'Adicionar novamente' : 'Adicionar aos contatos'}
                   </SubmitButton>
                 </ActionForm>
                 {l.exported_at ? (
@@ -43,7 +47,7 @@ export function ListsPanel({ lists }: { lists: ListRow[] }) {
       ) : (
         <EmptyState
           title="Nenhuma lista ainda."
-          description="Marque contatos nos resultados e adicione a uma lista. Ao enviar para Disparos, eles entram em Contatos com a etiqueta da lista."
+          description="Marque contatos nos resultados e adicione a uma lista. Só exporte para Disparos depois que eles autorizarem mensagens pelo WhatsApp."
         />
       )}
     </Panel>

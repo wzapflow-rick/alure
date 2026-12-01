@@ -9,7 +9,7 @@ import { dspAuthed } from '@/lib/dsp/session'
 import { checkerInstance } from '@/lib/dsp/instances'
 import { normalizePhone } from '@/lib/broadcast/text'
 import { loadProspectSettings } from '@/lib/prospect/queries'
-import { MAX_PAGES, searchGoogleMaps, serpApiKey } from '@/lib/prospect/serpapi'
+import { MAX_PAGES, MAX_SEARCH_CREDITS, searchGoogleMapsBatch, serpApiKey } from '@/lib/prospect/serpapi'
 import { runVerification, summarize } from '@/lib/prospect/verify'
 
 const MAX_LIST_ADD = 1000
@@ -21,10 +21,17 @@ function refresh() {
 const idSchema = z.string().regex(/^\d+$/, 'Registro inválido.')
 
 const searchSchema = z.object({
-  query: z.string().trim().min(2, 'Diga o que buscar (ex.: loja de móveis).').max(120),
-  location: z.string().trim().max(120),
+  query: z.string().trim().min(2, 'Diga o que buscar (ex.: loja de móveis).').max(1000),
+  location: z.string().trim().max(600),
   pages: z.coerce.number().int().min(1).max(MAX_PAGES),
 })
+
+function splitSearchValues(value: string, label: string, maxItems: number) {
+  const values = [...new Set(value.split(/[;\n\r]+/).map((part) => part.trim()).filter(Boolean))]
+  if (values.some((part) => part.length > 120)) throw new Error(`Cada ${label} pode ter no máximo 120 caracteres.`)
+  if (values.length > maxItems) throw new Error(`Use no máximo ${maxItems} ${label === 'termo' ? 'termos' : 'localizações'} por busca.`)
+  return values
+}
 
 export async function runProspectSearch(_: ActionState, fd: FormData): Promise<ActionState> {
   let searchId: string
@@ -32,17 +39,32 @@ export async function runProspectSearch(_: ActionState, fd: FormData): Promise<A
     const user = await dspAuthed()
     if (!serpApiKey()) return { ok: false, message: 'Configure SERPAPI_API_KEY nas variáveis do projeto de hospedagem.' }
     const v = searchSchema.parse({ query: fd.get('query'), location: fd.get('location') ?? '', pages: fd.get('pages') || 1 })
-    const q = v.location ? `${v.query} em ${v.location}` : v.query
+    const terms = splitSearchValues(v.query, 'termo', 8)
+    if (!terms.length) return { ok: false, message: 'Informe ao menos um termo de busca.' }
+    const locations = splitSearchValues(v.location, 'localização', 6)
+    const queries = (locations.length ? locations : ['']).flatMap((location) =>
+      terms.map((term) => (location ? `${term} em ${location}` : term)),
+    )
+    if (queries.length > 12) return { ok: false, message: 'A combinação passou de 12 buscas. Reduza termos ou localizações.' }
+    const credits = queries.length * v.pages
+    if (credits > MAX_SEARCH_CREDITS) {
+      return { ok: false, message: `Esta busca consumiria até ${credits} créditos. Reduza a quantidade para no máximo ${MAX_SEARCH_CREDITS} páginas por lote.` }
+    }
 
     const { rows } = await pool.query<{ id: string }>(
       `INSERT INTO prospect_searches (company_id, query, location, pages, status) VALUES ($4, $1, NULLIF($2, ''), $3, 'running') RETURNING id::text`,
-      [v.query, v.location, v.pages, user.companyId],
+      [terms.join('; '), locations.join('; ') || null, v.pages, user.companyId],
     )
     searchId = rows[0].id
 
     let places
     try {
-      places = await searchGoogleMaps(q, v.pages)
+      const result = await searchGoogleMapsBatch(queries, v.pages)
+      places = result.places
+      if (result.errors.length === queries.length) throw new Error(result.errors[0])
+      if (result.errors.length) {
+        await pool.query(`UPDATE prospect_searches SET error = $2 WHERE id = $1`, [searchId, `Falha parcial: ${result.errors.slice(0, 4).join(' | ')}`.slice(0, 300)])
+      }
     } catch (e) {
       const message = (e as Error).message.slice(0, 300)
       await pool.query(`UPDATE prospect_searches SET status = 'failed', error = $2 WHERE id = $1`, [searchId, message])
@@ -180,10 +202,8 @@ export async function addToProspectList(_: ActionState, fd: FormData): Promise<A
        SELECT $1, p.id FROM prospects p WHERE p.id = ANY($2::bigint[]) AND p.company_id = $3 ON CONFLICT DO NOTHING`,
       [listId, ids, user.companyId],
     )
-    const synced = await syncListToContacts(user.companyId, listId)
     refresh()
-    const sent = synced ? ` ${synced.total} já disponíveis em Disparos com a etiqueta “${synced.tag}”.` : ''
-    return { ok: true, message: `${rowCount ?? 0} adicionados à lista “${listName}”.${sent}` }
+    return { ok: true, message: `${rowCount ?? 0} adicionados à lista “${listName}”.` }
   } catch (e) {
     return failure(e)
   }
@@ -223,6 +243,9 @@ async function syncListToContacts(companyId: string, id: string) {
 export async function exportProspectList(_: ActionState, fd: FormData): Promise<ActionState> {
   try {
     const user = await dspAuthed()
+    if (fd.get('consent') !== 'on') {
+      return { ok: false, message: 'Confirme que esses contatos autorizaram receber mensagens da ALURE pelo WhatsApp.' }
+    }
     const id = idSchema.parse(String(fd.get('id')))
     const synced = await syncListToContacts(user.companyId, id)
     if (!synced) return { ok: false, message: 'Lista não encontrada.' }

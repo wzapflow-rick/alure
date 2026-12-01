@@ -31,6 +31,9 @@ type SerpResponse = {
 }
 
 export const MAX_PAGES = 6
+export const MAX_SEARCH_CREDITS = 24
+
+const SEARCH_CONCURRENCY = 4
 
 export function serpApiKey() {
   return (process.env.SERPAPI_API_KEY ?? process.env.SERPAPI_KEY ?? process.env.SERP_API_KEY)?.trim() || null
@@ -85,4 +88,30 @@ export async function searchGoogleMaps(query: string, pages: number): Promise<Ma
     url = json.serpapi_pagination?.next ? new URL(json.serpapi_pagination.next) : null
   }
   return [...places.values()]
+}
+
+export async function searchGoogleMapsBatch(queries: string[], pages: number) {
+  const batches: MapsPlace[][] = Array.from({ length: queries.length }, () => [])
+  const errors: string[] = []
+  let next = 0
+
+  async function worker() {
+    while (next < queries.length) {
+      const index = next++
+      try {
+        batches[index] = await searchGoogleMaps(queries[index], pages)
+      } catch (error) {
+        errors.push(`${queries[index]}: ${(error as Error).message.slice(0, 160)}`)
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(SEARCH_CONCURRENCY, queries.length) }, () => worker()))
+
+  const places = new Map<string, MapsPlace>()
+  for (const batch of batches) {
+    for (const place of batch) places.set(place.placeId, place)
+  }
+
+  return { places: [...places.values()], errors }
 }
