@@ -16,7 +16,7 @@ export function SearchPanel({ configured }: { configured: boolean }) {
           <Field label="O que buscar" htmlFor="query" hint="Um termo por linha ou separado por ponto e vírgula. Ex.: loja de material de construção; loja de acabamentos; loja de hidráulica.">
             <Textarea id="query" name="query" required maxLength={1000} rows={3} placeholder="loja de material de construção; loja de acabamentos" />
           </Field>
-          <Field label="Onde" htmlFor="location" hint="Informe bairros ou cidades, um por linha ou separado por ponto e vírgula. Deixe vazio para buscar sem restrição de local. Até 12 combinações por lote.">
+          <Field label="Onde" htmlFor="location" hint="Informe até 12 bairros ou cidades, um por linha ou separado por ponto e vírgula. Deixe vazio para buscar sem restrição de local; o lote aceita até 12 combinações.">
             <Textarea id="location" name="location" maxLength={600} rows={3} placeholder="Campinas, SP; Valinhos, SP; Vinhedo, SP" />
           </Field>
         </div>

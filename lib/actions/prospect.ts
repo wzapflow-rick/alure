@@ -26,11 +26,8 @@ const searchSchema = z.object({
   pages: z.coerce.number().int().min(1).max(MAX_PAGES),
 })
 
-function splitSearchValues(value: string, label: string, maxItems: number) {
-  const values = [...new Set(value.split(/[;\n\r]+/).map((part) => part.trim()).filter(Boolean))]
-  if (values.some((part) => part.length > 120)) throw new Error(`Cada ${label} pode ter no máximo 120 caracteres.`)
-  if (values.length > maxItems) throw new Error(`Use no máximo ${maxItems} ${label === 'termo' ? 'termos' : 'localizações'} por busca.`)
-  return values
+function splitSearchValues(value: string) {
+  return [...new Set(value.split(/[;\n\r]+/).map((part) => part.trim()).filter(Boolean))]
 }
 
 export async function runProspectSearch(_: ActionState, fd: FormData): Promise<ActionState> {
@@ -39,9 +36,13 @@ export async function runProspectSearch(_: ActionState, fd: FormData): Promise<A
     const user = await dspAuthed()
     if (!serpApiKey()) return { ok: false, message: 'Configure SERPAPI_API_KEY nas variáveis do projeto de hospedagem.' }
     const v = searchSchema.parse({ query: fd.get('query'), location: fd.get('location') ?? '', pages: fd.get('pages') || 1 })
-    const terms = splitSearchValues(v.query, 'termo', 8)
+    const terms = splitSearchValues(v.query)
     if (!terms.length) return { ok: false, message: 'Informe ao menos um termo de busca.' }
-    const locations = splitSearchValues(v.location, 'localização', 6)
+    if (terms.length > 8) return { ok: false, message: 'Use no máximo 8 termos por busca.' }
+    if (terms.some((term) => term.length > 120)) return { ok: false, message: 'Cada termo pode ter no máximo 120 caracteres.' }
+    const locations = splitSearchValues(v.location)
+    if (locations.length > 12) return { ok: false, message: 'Use no máximo 12 localizações por lote.' }
+    if (locations.some((location) => location.length > 120)) return { ok: false, message: 'Cada localização pode ter no máximo 120 caracteres.' }
     const queries = (locations.length ? locations : ['']).flatMap((location) =>
       terms.map((term) => (location ? `${term} em ${location}` : term)),
     )
