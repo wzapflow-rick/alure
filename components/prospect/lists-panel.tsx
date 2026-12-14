@@ -2,11 +2,11 @@ import Link from 'next/link'
 import { Badge } from '@/components/ui/badges'
 import { EmptyState, Panel, buttonVariants } from '@/components/ui/primitives'
 import { ActionForm, InlineAction, SubmitButton } from '@/components/forms/action-form'
-import { deleteProspectList, exportProspectList } from '@/lib/actions/prospect'
+import { deleteProspectList, exportProspectList, verifyProspectsNow } from '@/lib/actions/prospect'
 import { formatDateTime } from '@/lib/broadcast/labels'
 import type { ListRow } from '@/lib/prospect/queries'
 
-export function ListsPanel({ lists }: { lists: ListRow[] }) {
+export function ListsPanel({ lists, verificationEnabled }: { lists: ListRow[]; verificationEnabled: boolean }) {
   return (
     <Panel>
       {lists.length ? (
@@ -20,10 +20,22 @@ export function ListsPanel({ lists }: { lists: ListRow[] }) {
                 </span>
                 <span className="text-xs text-muted-foreground tabular">
                   {l.total} contatos · {l.exportable} com número elegível
+                  {l.to_verify ? ` · ${l.to_verify} aguardando verificação` : ''}
                   {l.exported_at ? ` · ${l.exported_count} adicionados aos contatos em ${formatDateTime(l.exported_at)}` : ''}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <Link href={`/disparos/prospeccao?ver=l${l.id}`} className={buttonVariants({ variant: 'secondary', size: 'sm' })}>
+                  Abrir lista
+                </Link>
+                {l.to_verify ? (
+                  <ActionForm action={verifyProspectsNow} className="shrink-0">
+                    <input type="hidden" name="list_id" value={l.id} />
+                    <SubmitButton size="sm" variant="secondary" disabled={!verificationEnabled}>
+                      Verificar números
+                    </SubmitButton>
+                  </ActionForm>
+                ) : null}
                 <ActionForm action={exportProspectList} className="gap-2">
                   <input type="hidden" name="id" value={l.id} />
                   <label className="flex max-w-sm items-start gap-2 text-xs leading-relaxed text-muted-foreground">

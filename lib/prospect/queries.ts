@@ -124,6 +124,7 @@ export type ListRow = {
   total: number
   with_whatsapp: number
   exportable: number
+  to_verify: number
   exported_at: string | null
   exported_count: number
 }
@@ -134,7 +135,8 @@ export async function listProspectLists(companyId: string, requireWhatsApp: bool
             count(p.id)::int AS total,
             count(p.id) FILTER (WHERE p.wa_status = 'yes')::int AS with_whatsapp,
             count(p.id) FILTER (WHERE COALESCE(p.site_whatsapp, p.phone) IS NOT NULL
-                                  AND (p.wa_status = 'yes' OR (NOT $1 AND p.wa_status IN ('pending','error'))))::int AS exportable
+                                  AND (p.wa_status = 'yes' OR (NOT $1 AND p.wa_status IN ('pending','error'))))::int AS exportable,
+            count(p.id) FILTER (WHERE p.wa_status IN ('pending','error'))::int AS to_verify
        FROM prospect_lists l
        LEFT JOIN prospect_list_items i ON i.list_id = l.id
        LEFT JOIN prospects p ON p.id = i.prospect_id

@@ -136,7 +136,7 @@ export default async function ProspectingPage({
       </Section>
 
       <Section title="Listas" meta={`${lists.length}`}>
-        <ListsPanel lists={lists} />
+        <ListsPanel lists={lists} verificationEnabled={settings.wa_check_enabled || settings.site_scan_enabled} />
       </Section>
     </>
   )

@@ -83,6 +83,16 @@ export async function verifyProspectsNow(_: ActionState, fd: FormData): Promise<
     const user = await dspAuthed()
     const raw = String(fd.get('search_id') ?? '')
     const searchId = raw ? idSchema.parse(raw) : null
+    const rawListId = String(fd.get('list_id') ?? '')
+    const listId = rawListId ? idSchema.parse(rawListId) : null
+    if (searchId && listId) return { ok: false, message: 'Escolha uma busca ou uma lista para verificar.' }
+    if (listId) {
+      const { rows } = await pool.query(
+        `SELECT 1 FROM prospect_lists WHERE id = $1 AND company_id = $2`,
+        [listId, user.companyId],
+      )
+      if (!rows[0]) return { ok: false, message: 'Lista não encontrada.' }
+    }
     const settings = await loadProspectSettings(user.companyId)
     if (!settings.wa_check_enabled && !settings.site_scan_enabled) {
       return { ok: false, message: 'A verificação está desligada. Ative acima para checar os números.' }
@@ -91,9 +101,10 @@ export async function verifyProspectsNow(_: ActionState, fd: FormData): Promise<
     if (settings.wa_check_enabled && !checker) {
       return { ok: false, message: 'Conecte um número em Números para checar quem tem WhatsApp.' }
     }
-    const r = await runVerification(user.companyId, { searchId, limit: 200, instance: checker ?? undefined })
+    const r = await runVerification(user.companyId, { searchId, listId, limit: 200, instance: checker ?? undefined })
     refresh()
-    return { ok: !r.error, message: summarize(r) }
+    const summary = summarize(r)
+    return { ok: !r.error, message: listId ? `Lista verificada: ${summary}` : summary }
   } catch (e) {
     return failure(e)
   }

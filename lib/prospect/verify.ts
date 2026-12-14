@@ -26,13 +26,16 @@ function matchKey(phone: string) {
   return phone.startsWith('55') && phone.length >= 12 ? `${phone.slice(2, 4)}${phone.slice(-8)}` : phone
 }
 
-async function scanSites(companyId: string, searchId: string | null) {
+async function scanSites(companyId: string, searchId: string | null, listId: string | null) {
   const { rows } = await pool.query<{ id: string; website: string }>(
     `SELECT id::text, website FROM prospects
       WHERE website IS NOT NULL AND site_checked_at IS NULL AND wa_status = 'pending'
         AND ($1::bigint IS NULL OR search_id = $1) AND company_id = $3
+        AND ($4::bigint IS NULL OR EXISTS (
+          SELECT 1 FROM prospect_list_items i WHERE i.list_id = $4 AND i.prospect_id = prospects.id
+        ))
       ORDER BY id LIMIT $2`,
-    [searchId, SITE_BATCH, companyId],
+    [searchId, SITE_BATCH, companyId, listId],
   )
   let found = 0
   for (let i = 0; i < rows.length; i += SITE_CONCURRENCY) {
@@ -50,14 +53,15 @@ async function scanSites(companyId: string, searchId: string | null) {
 
 export async function runVerification(
   companyId: string,
-  opts: { searchId?: string | null; limit?: number; instance?: string } = {},
+  opts: { searchId?: string | null; listId?: string | null; limit?: number; instance?: string } = {},
 ): Promise<VerifyResult> {
   const searchId = opts.searchId ?? null
+  const listId = opts.listId ?? null
   const settings = await loadProspectSettings(companyId)
   const result: VerifyResult = { sitesRead: 0, sitesWithWhatsApp: 0, yes: 0, no: 0, noPhone: 0, errors: 0, capReached: false, error: null }
 
   if (settings.site_scan_enabled) {
-    const scan = await scanSites(companyId, searchId)
+    const scan = await scanSites(companyId, searchId, listId)
     result.sitesRead = scan.read
     result.sitesWithWhatsApp = scan.found
   }
@@ -66,8 +70,11 @@ export async function runVerification(
     `UPDATE prospects SET wa_status = 'no_phone', wa_checked_at = now()
       WHERE wa_status = 'pending' AND COALESCE(site_whatsapp, phone) IS NULL
         AND (website IS NULL OR site_checked_at IS NOT NULL OR NOT $2)
-        AND ($1::bigint IS NULL OR search_id = $1) AND company_id = $3`,
-    [searchId, settings.site_scan_enabled, companyId],
+        AND ($1::bigint IS NULL OR search_id = $1) AND company_id = $3
+        AND ($4::bigint IS NULL OR EXISTS (
+          SELECT 1 FROM prospect_list_items i WHERE i.list_id = $4 AND i.prospect_id = prospects.id
+        ))`,
+    [searchId, settings.site_scan_enabled, companyId, listId],
   )
   result.noPhone = rowCount ?? 0
 
@@ -83,8 +90,11 @@ export async function runVerification(
       WHERE wa_status IN ('pending','error') AND COALESCE(site_whatsapp, phone) IS NOT NULL
         AND (website IS NULL OR site_checked_at IS NOT NULL OR NOT $2)
         AND ($1::bigint IS NULL OR search_id = $1) AND company_id = $4
+        AND ($5::bigint IS NULL OR EXISTS (
+          SELECT 1 FROM prospect_list_items i WHERE i.list_id = $5 AND i.prospect_id = prospects.id
+        ))
       ORDER BY id LIMIT $3`,
-    [searchId, settings.site_scan_enabled, Math.min(remaining, opts.limit ?? 200), companyId],
+    [searchId, settings.site_scan_enabled, Math.min(remaining, opts.limit ?? 200), companyId, listId],
   )
   result.capReached = rows.length === remaining
 
